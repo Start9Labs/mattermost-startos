@@ -222,6 +222,14 @@ export function mmctlCommand(args: string[]): [string, ...string[]] {
 // Point it at the socket on the shared `run` mount so it reaches the daemon.
 export const mmctlEnv = { MMCTL_LOCAL_SOCKET_PATH: MM_LOCAL_SOCKET }
 
+// Mattermost's defaults, resolved against the image's /mattermost workdir onto the volume mounts.
+export const localStorageEnv = {
+  MM_FILESETTINGS_DRIVERNAME: 'local',
+  MM_FILESETTINGS_DIRECTORY: './data/',
+  MM_PLUGINSETTINGS_DIRECTORY: './plugins',
+  MM_PLUGINSETTINGS_CLIENTDIRECTORY: './client/plugins',
+}
+
 // Written into config.json once, never on start, so the System Console can change them afterwards.
 export const privacyDefaults = {
   ServiceSettings: { EnableSecurityFixAlert: false },

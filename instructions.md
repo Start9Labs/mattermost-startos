@@ -44,6 +44,10 @@ The Marketplace lists only the bundled plugins until you turn on **Enable Remote
 
 Installed plugins are kept on the `mattermost` volume and included in StartOS backups.
 
+### File storage
+
+Mattermost keeps uploaded files on this server, in the `mattermost` volume. To use external file storage such as Amazon S3 instead, turn on **Allow Plugin Uploads** in the **Configure Plugin Uploads** action first; while it is off, the file storage settings in the System Console are fixed to this server.
+
 ### Mobile push notifications
 
 Push notifications are off until you turn them on. To turn them on, go to **System Console → Environment → Push Notification Server** and choose Mattermost's push notification service. Mattermost then relays each notification through Mattermost's push server and on through Apple or Google to the phone.
