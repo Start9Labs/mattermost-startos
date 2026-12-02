@@ -102,14 +102,15 @@ Two models: this package's own state, and a narrow window onto Mattermost's conf
 
 **Everything else is configured by environment**, and that is where this package's overrides live:
 
-| Variable                                               | Value                | Why it differs from leaving Mattermost alone                                                                                                          |
-| ------------------------------------------------------ | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MM_TEAMSETTINGS_ENABLEOPENSERVER`                     | `false` at install   | A personal server should be invite-only, not self-service                                                                                             |
-| `MM_LOGSETTINGS_ENABLEDIAGNOSTICS`                     | `false`              | No usage telemetry, and no crash reports to Sentry (gated on it too)                                                                                  |
-| `MM_SERVICESETTINGS_ENABLELOCALMODE`                   | `true`               | Local mode is what lets the recovery actions administer the server without a network login                                                            |
-| `MM_PLUGINSETTINGS_ENABLEUPLOADS`                      | from `pluginUploads` | Upstream's default is also off, but the owner switches it from StartOS, so the System Console shows it locked; an uploaded plugin is server-side code |
-| `MM_SQLSETTINGS_*`, `MM_SERVICESETTINGS_LISTENADDRESS` | derived              | Wiring to the bundled database and the published port                                                                                                 |
-| `MM_EMAILSETTINGS_*`                                   | derived              | Absent unless SMTP is configured                                                                                                                      |
+| Variable                                                                         | Value                                          | Why it differs from leaving Mattermost alone                                                                                                          |
+| -------------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MM_TEAMSETTINGS_ENABLEOPENSERVER`                                               | `false` at install                             | A personal server should be invite-only, not self-service                                                                                             |
+| `MM_LOGSETTINGS_ENABLEDIAGNOSTICS`                                               | `false`                                        | No usage telemetry, and no crash reports to Sentry (gated on it too)                                                                                  |
+| `MM_SERVICESETTINGS_ENABLELOCALMODE`                                             | `true`                                         | Local mode is what lets the recovery actions administer the server without a network login                                                            |
+| `MM_PLUGINSETTINGS_ENABLEUPLOADS`                                                | from `pluginUploads`                           | Upstream's default is also off, but the owner switches it from StartOS, so the System Console shows it locked; an uploaded plugin is server-side code |
+| `MM_FILESETTINGS_{DRIVERNAME,DIRECTORY}`, `MM_PLUGINSETTINGS_{,CLIENT}DIRECTORY` | upstream defaults while `pluginUploads` is off | Pinned so files and plugins stay on the `mattermost` volume; unset while uploads are on, so the System Console can choose external storage            |
+| `MM_SQLSETTINGS_*`, `MM_SERVICESETTINGS_LISTENADDRESS`                           | derived                                        | Wiring to the bundled database and the published port                                                                                                 |
+| `MM_EMAILSETTINGS_*`                                                             | derived                                        | Absent unless SMTP is configured                                                                                                                      |
 
 `MM_TEAMSETTINGS_ENABLEUSERCREATION` is a second, broader switch, left on by default: turning it off freezes the member list entirely, blocking even invitations.
 
@@ -192,7 +193,7 @@ One toggle: whether Mattermost Calls relays through the Coturn service.
 
 One toggle, off by default: whether System Admins can install a plugin by uploading its file under **System Console → Plugins → Plugin Management**.
 
-- **What it changes:** `pluginUploads` in `store.json`, which becomes `MM_PLUGINSETTINGS_ENABLEUPLOADS` on the next start. While it is set, the System Console shows the upload setting as managed by the environment.
+- **What it changes:** `pluginUploads` in `store.json`, which becomes `MM_PLUGINSETTINGS_ENABLEUPLOADS` on the next start, and while off also pins file and plugin storage to the local volume. While it is set, the System Console shows the upload setting as managed by the environment.
 - **Cost:** seconds, then a restart.
 - **Repeat safety:** idempotent. Turning it off removes nothing — installed plugins stay installed and enabled; only further uploads, including uploading a newer version of an installed plugin, are refused.
 - **Why off:** a server plugin runs inside the Mattermost process with its data and database credentials, so upload turns any System Admin session into code execution on the server. The plugins bundled with the server, Calls among them, install without it.
@@ -247,7 +248,7 @@ The two halves are not independent: the dump is taken with a credential that liv
 2. **PostgreSQL is a private sidecar.** It cannot be shared with another service or replaced with an external database.
 3. **Public sign-ups are off at install.** The server is invite-only until you change it; the first account is System Admin regardless.
 4. **Usage telemetry and crash reporting stay off.** Security-alert reports, in-product notices and the online Marketplace start off and can be turned back on in the System Console. Push notification text starts with the sender's name, without channel names or message text; routing metadata still reaches the push relay. What can still leave the server: admin-requested latest-version lookups against GitHub's API (successful results cached for 24 hours); the Calls plugin's default STUN server, `stun.global.calls.mattermost.com`, unless Configure Call Relay replaces it with Coturn; push notifications through whichever push server the owner enables; and link previews, which fetch the pages people link to. The scheduled health-dashboard check requires an Enterprise license and does not run in this Team Edition package.
-5. **Plugin uploads are off** until turned on in Configure Plugin Uploads.
+5. **Plugin uploads are off** until turned on in Configure Plugin Uploads, and while they are off, file storage is fixed to the local volume — external storage such as Amazon S3 needs them on.
 6. **Local mode is enabled**, which is what makes the recovery actions work without a login. It is reachable only through a socket inside the service.
 7. **Changing the site URL restarts the service**, and does not retroactively fix links already sent.
 8. **Calls comes prepackaged and enabled.** Call relaying's settings are written whether or not the plugin is enabled, and take effect once it is.
@@ -283,6 +284,10 @@ startos_managed_env_vars:
   - MM_SERVICESETTINGS_LOCALMODESOCKETLOCATION
   - MM_SERVICESETTINGS_SITEURL
   - MM_PLUGINSETTINGS_ENABLEUPLOADS
+  - MM_FILESETTINGS_DRIVERNAME # while plugin uploads are off
+  - MM_FILESETTINGS_DIRECTORY # while plugin uploads are off
+  - MM_PLUGINSETTINGS_DIRECTORY # while plugin uploads are off
+  - MM_PLUGINSETTINGS_CLIENTDIRECTORY # while plugin uploads are off
   - MM_LOGSETTINGS_ENABLEDIAGNOSTICS
   - MM_TEAMSETTINGS_ENABLEUSERCREATION
   - MM_TEAMSETTINGS_ENABLEOPENSERVER
