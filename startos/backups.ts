@@ -17,5 +17,7 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
     },
   })
     .addVolume('main')
-    .addVolume('mattermost'),
+    .addVolume('mattermost', {
+      options: { delete: true, exclude: ['/logs/', '/run/'] },
+    }),
 )

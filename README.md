@@ -236,7 +236,7 @@ A `mattermost` failure after that points at the application — most often a con
 Mixed, and the distinction decides what a restore gives you.
 
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump of the Mattermost database, authenticating with the password from `store.json`. The volume's files are never captured; a restore replays the dump into a fresh database.
-- **`mattermost` and `main` are copied wholesale** — uploads, configuration, plugins, and `store.json` with the database password, site URL, and SMTP settings.
+- **`mattermost` and `main` are copied** — uploads, configuration, plugins, and `store.json` with the database password, site URL, and SMTP settings. Mattermost's `logs/` and `run/` (its local-mode socket) are left out of backups and restores; copies made by earlier backups stay on a reused backup target.
 
 The two halves are not independent: the dump is taken with a credential that lives in `store.json`, so a backup missing that file could not be restored.
 
