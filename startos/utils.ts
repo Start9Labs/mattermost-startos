@@ -22,44 +22,44 @@ export const MM_LOCAL_SOCKET = `${MM_RUN_DIR}/mattermost_local.socket`
 
 export const mattermostMounts = sdk.Mounts.of()
   .mountVolume({
-    volumeId: 'mattermost',
+    volume: sdk.volumes.mattermost,
     subpath: 'data',
     mountpoint: `${MATTERMOST_DIR}/data`,
     readonly: false,
   })
   .mountVolume({
-    volumeId: 'mattermost',
+    volume: sdk.volumes.mattermost,
     subpath: 'config',
     mountpoint: `${MATTERMOST_DIR}/config`,
     readonly: false,
   })
   .mountVolume({
-    volumeId: 'mattermost',
+    volume: sdk.volumes.mattermost,
     subpath: 'logs',
     mountpoint: `${MATTERMOST_DIR}/logs`,
     readonly: false,
   })
   .mountVolume({
-    volumeId: 'mattermost',
+    volume: sdk.volumes.mattermost,
     subpath: 'plugins',
     mountpoint: `${MATTERMOST_DIR}/plugins`,
     readonly: false,
   })
   .mountVolume({
-    volumeId: 'mattermost',
+    volume: sdk.volumes.mattermost,
     subpath: 'client-plugins',
     mountpoint: `${MATTERMOST_DIR}/client/plugins`,
     readonly: false,
   })
   .mountVolume({
-    volumeId: 'mattermost',
+    volume: sdk.volumes.mattermost,
     subpath: 'run',
     mountpoint: MM_RUN_DIR,
     readonly: false,
   })
 
 export const mmctlMounts = sdk.Mounts.of().mountVolume({
-  volumeId: 'mattermost',
+  volume: sdk.volumes.mattermost,
   subpath: 'run',
   mountpoint: MM_RUN_DIR,
   readonly: false,
@@ -68,7 +68,7 @@ export const mmctlMounts = sdk.Mounts.of().mountVolume({
 const chownMountpoint = '/mnt/mattermost'
 
 export const chownMounts = sdk.Mounts.of().mountVolume({
-  volumeId: 'mattermost',
+  volume: sdk.volumes.mattermost,
   subpath: null,
   mountpoint: chownMountpoint,
   readonly: false,
@@ -81,7 +81,7 @@ export const chownCommand = [
 ] as const satisfies [string, ...string[]]
 
 export const postgresMount = sdk.Mounts.of().mountVolume({
-  volumeId: 'db',
+  volume: sdk.volumes.db,
   subpath: null,
   mountpoint: POSTGRES_DIR,
   readonly: false,

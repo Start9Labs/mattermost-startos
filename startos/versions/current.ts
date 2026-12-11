@@ -1,18 +1,17 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '12.1.1:1',
+  version: '12.1.1:2',
   releaseNotes: {
-    en_US:
-      'External file storage such as Amazon S3 requires plugin uploads to be allowed; otherwise files are kept on this server.',
+    en_US: 'Fixed a hang that could keep Mattermost from starting or stopping.',
     es_ES:
-      'El almacenamiento de archivos externo, como Amazon S3, requiere permitir la subida de complementos; de lo contrario, los archivos se guardan en este servidor.',
+      'Se corrigió un bloqueo que podía impedir el inicio o la detención de Mattermost.',
     de_DE:
-      'Externer Dateispeicher wie Amazon S3 erfordert, dass Plugin-Uploads erlaubt sind; andernfalls werden Dateien auf diesem Server gespeichert.',
+      'Behebt einen Fehler, durch den Mattermost beim Starten oder Stoppen hängen bleiben konnte.',
     pl_PL:
-      'Zewnętrzna pamięć plików, taka jak Amazon S3, wymaga zezwolenia na przesyłanie wtyczek; w przeciwnym razie pliki są przechowywane na tym serwerze.',
+      'Naprawiono błąd, który mógł powodować zawieszanie się Mattermost podczas uruchamiania lub zatrzymywania.',
     fr_FR:
-      "Le stockage de fichiers externe, comme Amazon S3, nécessite d'autoriser le téléversement de plugins ; sinon, les fichiers sont conservés sur ce serveur.",
+      'Correction d’un blocage qui pouvait empêcher le démarrage ou l’arrêt de Mattermost.',
   },
   migrations: {
     up: async ({ effects }) => {},
