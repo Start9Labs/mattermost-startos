@@ -5,6 +5,11 @@ import { sdk } from '../sdk'
 
 const { InputSpec } = sdk
 
+// Optional action text fields reject empty strings.
+function optionalText(value: string | null | undefined) {
+  return value || null
+}
+
 export const inputSpec = InputSpec.of({
   smtp: sdk.inputSpecConstants.smtpInputSpec,
 })
@@ -25,9 +30,17 @@ export const manageSmtp = sdk.Action.withInput(
 
   inputSpec,
 
-  async ({ effects }) => ({
-    smtp: smtpPrefill(await storeJson.read((s) => s.smtp).once()),
-  }),
+  async () => {
+    const smtp = await storeJson.read((s) => s.smtp).once()
+    if (smtp?.selection === 'system') {
+      smtp.value.customFrom = optionalText(smtp.value.customFrom)
+    } else if (smtp?.selection === 'custom') {
+      const credentials = smtp.value.provider.value
+      credentials.password = optionalText(credentials.password)
+    }
+    return { smtp: smtpPrefill(smtp) }
+  },
 
-  async ({ effects, input }) => storeJson.merge(effects, { smtp: input.smtp }),
+  async ({ effects, input }) =>
+    storeJson.update(effects, (s) => s && { ...s, smtp: input.smtp }),
 )
