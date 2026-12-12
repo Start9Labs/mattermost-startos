@@ -35,12 +35,6 @@ const dict = {
   'Configure Signups': 20,
   'Control whether new accounts can be created at all, and whether sign-up is public or invite-only.': 21,
 
-  // actions/manageCallsTurn.ts
-  'Relay Calls Through Coturn': 41,
-  'Relay Mattermost Calls through the Coturn service so they connect when a participant is behind NAT or a restrictive firewall. Requires the Calls plugin to be installed in Mattermost, and Coturn to be installed and running with a public domain of its own; until both are, calls fall back to a direct connection.': 42,
-  'Configure Call Relay': 43,
-  "Hand the Calls plugin the Coturn service's address and shared secret, so calls that cannot connect directly are relayed.": 44,
-
   // actions/managePluginUploads.ts
   'Allow Plugin Uploads': 45,
   'Let System Admins install plugins by uploading a plugin file in the System Console. A plugin runs inside the Mattermost server with full access to its data, so while this is on, anyone holding a System Admin account can run code of their choosing on your server. Plugins already installed keep working either way. While this is off, Mattermost keeps its files on this server; turn it on to use external file storage such as Amazon S3.': 46,
@@ -68,6 +62,25 @@ const dict = {
   'Revoke System Admin privileges from a user, returning them to regular member status.': 38,
   Demoted: 39,
   '${user} is no longer a System Admin.': 40,
+
+  // interfaces.ts, main.ts: Calls
+  'TURN Relay': 49,
+  'Relays call media for participants who cannot reach Call Media directly': 50,
+  'Call Media': 51,
+  'Audio and video for Mattermost Calls, over UDP and TCP on the same port': 52,
+  'Call Media Address': 53,
+  'Call Media has no matching port. Free one of ${ports}, then restart your server.': 54,
+  'Enable an IPv4 address on the "Call Media" interface.': 55,
+  'Calls reach only your local network. For calls over the internet, enable a public IPv4 address on the "Call Media" interface.': 56,
+  'Calls can use only one IPv4 address, but ${count} are enabled on Call Media: ${addresses}. Disable the ones callers should not use.': 57,
+  'Calls advertise a public IPv4 address on the Call Media interface.': 58,
+  'No public IPv4 published. Calls reach only your local network.': 59,
+  'The TURN relay is ready': 60,
+  'The TURN relay is not ready': 61,
+  'TURN Relay Address': 62,
+  'TURN and TURN over TLS are published on a public domain.': 63,
+  'Required for clearnet. Add a public domain to the "TURN Relay" interface and enable both of its addresses.': 64,
+  'The TURN relay has no public domain.': 65,
 } as const
 
 /**
