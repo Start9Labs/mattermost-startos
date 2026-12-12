@@ -26,5 +26,12 @@ export const manifest = setupManifest({
       arch: ['x86_64'],
       emulateMissing: false,
     },
+    coturn: {
+      source: {
+        dockerTag: 'coturn/coturn:4.19.2',
+      },
+      arch: ['x86_64'],
+      emulateMissing: false,
+    },
   },
 })

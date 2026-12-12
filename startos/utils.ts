@@ -118,99 +118,60 @@ export function buildDataSource(password: string): string {
   return `postgres://${postgresUser}:${encodeURIComponent(password)}@127.0.0.1:${postgresPort}/${postgresDb}?sslmode=disable&connect_timeout=10`
 }
 
-// The external Coturn package the Calls plugin relays through.
-export const coturnId = 'coturn'
-export const coturnVersionRange = '>=4.18.0:6'
-export const coturnHostId = 'turn'
-export const coturnInterfaceId = 'turn'
-// Coturn publishes its shared secret at `turn-secret` on its `public` volume.
-export const coturnMountpoint = '/mnt/coturn'
-export const coturnSecretPath = `${coturnMountpoint}/turn-secret`
+// External must equal internal: the bundled relay rewrites a peer's address,
+// not its port. Below 49152, where StartOS assigns unrequested ports, and off
+// 8443, where StartTunnel's admin UI refuses a TCP forward.
+export const callMediaPorts = [18443, 28443, 38443]
+export const callMediaHostId = 'call-media'
+export const callMediaInterfaceId = 'call-media'
 
-/** One entry of the Calls plugin's `ICEServersConfigs` array. */
-type IceServer = { urls: string[] }
+// Clear of standalone Coturn's 3478 and Jitsi's 3479.
+export const turnPort = 3481
+export const turnsPort = 443
+export const turnHostId = 'turn-multi'
+export const turnInterfaceId = 'turn'
 
-/**
- * Coturn's public endpoint as the Calls plugin's ICE server list, plus the
- * shared secret it authenticates with. Coturn's single `turn` interface carries
- * the plain `turn:` address (ssl:false) and the edge-terminated `turns:`
- * address (ssl:true) on one domain, each selected by its `ssl` flag. Null until
- * the user gives Coturn a public domain, or if its secret cannot be read.
- *
- * No username or credential is emitted: with `TURNStaticAuthSecret` set the
- * plugin generates a short-lived pair per `turn:` URL, which is the only scheme
- * Coturn accepts here — it runs `use-auth-secret` with no long-term accounts.
- */
-export async function resolveCallsTurn(
-  effects: T.Effects,
-): Promise<{ iceServers: IceServer[]; secret: string } | null> {
-  const endpoint = await sdk.host
-    .get(effects, { hostId: coturnHostId, packageId: coturnId }, (host) => {
-      const iface =
-        host &&
-        Object.values(host.bindings)
-          .flatMap((b) => Object.values(b.interfaces))
-          .find((i) => i.id === coturnInterfaceId)
-      const hostnames = iface
-        ? iface.addressInfo
-            .filter({ visibility: 'public', kind: 'domain' })
-            .hostnames.filter((h) => h.port != null)
-        : []
-      const domain = hostnames[0]?.hostname
-      if (!domain) return null
+export const coturnDataDir = '/var/lib/coturn'
+export const coturnConfPath = `${coturnDataDir}/turnserver.conf`
 
-      const forDomain = hostnames.filter((h) => h.hostname === domain)
-      return {
-        domain,
-        turnPort: forDomain.find((h) => !h.ssl)?.port ?? null,
-        turnsPort: forDomain.find((h) => h.ssl)?.port ?? null,
-      }
-    })
-    .const()
-  if (!endpoint) return null
+export const coturnMounts = sdk.Mounts.of().mountVolume({
+  volume: sdk.volumes.main,
+  subpath: 'coturn',
+  mountpoint: coturnDataDir,
+  readonly: false,
+})
 
-  const secret = await readCoturnSecret(effects)
-  if (!secret) return null
-
-  const { domain, turnPort, turnsPort } = endpoint
-  const urls = [
-    // Reflexive discovery and plain relay both ride the plain listener.
-    ...(turnPort
-      ? [
-          `stun:${domain}:${turnPort}`,
-          `turn:${domain}:${turnPort}?transport=udp`,
-          `turn:${domain}:${turnPort}?transport=tcp`,
-        ]
-      : []),
-    // Coturn serves TURN over TLS on TCP only.
-    ...(turnsPort ? [`turns:${domain}:${turnsPort}?transport=tcp`] : []),
-  ]
-  return urls.length ? { iceServers: [{ urls }], secret } : null
-}
-
-// Read through a throwaway container so a missing Coturn can never break
-// Mattermost's own daemons, and we only ever see Coturn's `public` volume.
-async function readCoturnSecret(effects: T.Effects): Promise<string | null> {
-  const reader = sdk.SubContainer.of(
-    effects,
-    { imageId: 'postgres' },
-    sdk.Mounts.of().mountDependency({
-      dependencyId: coturnId,
-      volumeId: 'public',
-      subpath: null,
-      mountpoint: coturnMountpoint,
-      readonly: true,
-    }),
-    'coturn-secret-read',
+// Coturn rewrites a peer equal to its external-ip to its relay-ip, so relaying
+// to the Call Media address lands on Calls in this container. Every other peer
+// is denied.
+export function renderTurnserverConf(cfg: {
+  realm: string
+  externalIp: string | undefined
+  containerIp: string
+  secret: string
+}): string {
+  return (
+    [
+      `listening-port=${turnPort}`,
+      'no-tls',
+      'no-tcp-relay',
+      `relay-ip=${cfg.containerIp}`,
+      `realm=${cfg.realm}`,
+      `server-name=${cfg.realm}`,
+      'fingerprint',
+      'use-auth-secret',
+      `static-auth-secret=${cfg.secret}`,
+      'no-multicast-peers',
+      `allowed-peer-ip=${cfg.containerIp}`,
+      'denied-peer-ip=0.0.0.0-255.255.255.255',
+      'denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      `pidfile=${coturnDataDir}/turnserver.pid`,
+      'log-file=stdout',
+      ...(cfg.externalIp
+        ? [`external-ip=${cfg.externalIp}/${cfg.containerIp}`]
+        : []),
+    ].join('\n') + '\n'
   )
-  try {
-    const { stdout } = await reader.execFail(['cat', coturnSecretPath])
-    return stdout.toString().trim() || null
-  } catch {
-    return null
-  } finally {
-    await reader.destroy().catch(() => {})
-  }
 }
 
 export function mmctlCommand(args: string[]): [string, ...string[]] {

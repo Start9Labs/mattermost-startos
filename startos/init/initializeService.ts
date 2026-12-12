@@ -4,17 +4,15 @@ import { configJson } from '../fileModels/config.json'
 import { storeJson } from '../fileModels/store.json'
 import { privacyDefaults } from '../utils'
 
-export const initializeService = sdk.setupOnInit(async (effects, kind) => {
-  if (kind === 'install') {
-    const postgresPassword = utils.getDefaultString({
-      charset: 'a-z,A-Z,0-9',
-      len: 24,
-    })
+const getPassword = (len: number) =>
+  utils.getDefaultString({ charset: 'a-z,A-Z,0-9', len })
 
-    await storeJson.merge(effects, { postgresPassword })
-    // Mattermost fills in every key a partial config.json leaves out on its first start.
-    await configJson.merge(effects, privacyDefaults)
-  } else {
-    await storeJson.merge(effects, {})
-  }
+export const initializeService = sdk.setupOnInit(async (effects, kind) => {
+  const store = await storeJson.read().once()
+  await storeJson.merge(effects, {
+    ...(kind === 'install' && { postgresPassword: getPassword(24) }),
+    ...(!store?.turnSecret && { turnSecret: getPassword(32) }),
+  })
+  // Mattermost fills in every key a partial config.json leaves out on its first start.
+  if (kind === 'install') await configJson.merge(effects, privacyDefaults)
 })
