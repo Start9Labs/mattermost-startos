@@ -15,7 +15,7 @@ import {
   uiPort,
 } from './utils'
 
-export const matchingCallMediaPorts = (host: T.Host | null) =>
+const matchingCallMediaPorts = (host: T.Host | null) =>
   callMediaPorts.filter(
     (port) => host?.bindings[port]?.net.assignedPort === port,
   )
@@ -136,3 +136,67 @@ async function publishInterfaces(
 
   return [...receipts, callMediaReceipt]
 }
+
+export const readCallMedia = (effects: T.Effects) =>
+  sdk.host.getOwn(effects, callMediaHostId, (host) => {
+    for (const port of matchingCallMediaPorts(host)) {
+      const binding = host?.bindings[port]
+      const iface = binding?.interfaces[callMediaInterfaceId]
+      if (!binding?.enabled || !iface) continue
+      const ipv4 = iface.addressInfo.nonLocal.filter({
+        kind: 'ipv4',
+        predicate: (h) => h.port === port,
+      }).hostnames
+      const publicOnes = ipv4.filter((h) => h.public)
+      const isPublic = publicOnes.length > 0
+      return {
+        port,
+        isPublic,
+        addresses: [
+          ...new Set((isPublic ? publicOnes : ipv4).map((h) => h.hostname)),
+        ],
+      }
+    }
+    return null
+  })
+
+export const readWebUiClearnetExposure = (effects: T.Effects) =>
+  sdk.host.getOwn(
+    effects,
+    uiHostId,
+    (host) =>
+      !!host?.bindings[uiPort]?.interfaces[uiInterfaceId]?.addressInfo.public
+        .filter({ exclude: { kind: 'plugin' } })
+        .hostnames.length,
+  )
+
+type TurnEndpoint = {
+  domain: string
+  turnPort: number | null
+  turnsPort: number | null
+}
+
+export const hasBothTurnPorts = (endpoint: TurnEndpoint | null) =>
+  endpoint?.turnPort != null && endpoint.turnsPort != null
+
+export const readTurnEndpoint = (effects: T.Effects) =>
+  sdk.host.getOwn(effects, turnHostId, (host) => {
+    const iface = host?.bindings[turnPort]?.interfaces[turnInterfaceId]
+    const domains = iface?.addressInfo.public.filter({
+      kind: 'domain',
+    }).hostnames
+    const byDomain = new Map<string, TurnEndpoint>()
+    for (const { hostname: domain, port, ssl } of domains ?? []) {
+      if (port === null) continue
+      const endpoint = byDomain.get(domain) ?? {
+        domain,
+        turnPort: null,
+        turnsPort: null,
+      }
+      if (ssl) endpoint.turnsPort ??= port
+      else endpoint.turnPort ??= port
+      byDomain.set(domain, endpoint)
+    }
+    const endpoints = [...byDomain.values()]
+    return endpoints.find(hasBothTurnPorts) ?? endpoints[0] ?? null
+  })

@@ -2,13 +2,16 @@ import { T } from '@start9labs/start-sdk'
 import { storeJson } from './fileModels/store.json'
 import { turnserverConf } from './fileModels/turnserver.conf'
 import { i18n } from './i18n'
-import { matchingCallMediaPorts } from './interfaces'
+import {
+  hasBothTurnPorts,
+  readCallMedia,
+  readTurnEndpoint,
+  readWebUiClearnetExposure,
+} from './interfaces'
 import { primaryUrl } from './primaryUrl'
 import { sdk } from './sdk'
 import {
   buildDataSource,
-  callMediaHostId,
-  callMediaInterfaceId,
   callMediaPorts,
   chownCommand,
   coturnConfPath,
@@ -22,11 +25,7 @@ import {
   postgresDb,
   postgresUser,
   renderTurnserverConf,
-  turnHostId,
-  turnInterfaceId,
   turnPort,
-  uiHostId,
-  uiInterfaceId,
   uiPort,
 } from './utils'
 
@@ -46,71 +45,20 @@ export const main = sdk.setupMain(async ({ effects }) => {
   } = store
   const siteUrl = await primaryUrl.bestUsable(effects).const()
 
-  // Pion maps one external address onto the container's, so Calls gets one.
-  const callMedia = await sdk.host
-    .getOwn(effects, callMediaHostId, (host) => {
-      for (const port of matchingCallMediaPorts(host)) {
-        const binding = host?.bindings[port]
-        const iface = binding?.interfaces[callMediaInterfaceId]
-        if (!binding?.enabled || !iface) continue
-        const ipv4 = iface.addressInfo.nonLocal.filter({
-          kind: 'ipv4',
-          predicate: (h) => h.port === port,
-        }).hostnames
-        const publicOnes = ipv4.filter((h) => h.public)
-        const isPublic = publicOnes.length > 0
-        return {
-          port,
-          isPublic,
-          addresses: [
-            ...new Set((isPublic ? publicOnes : ipv4).map((h) => h.hostname)),
-          ],
-        }
-      }
-      return null
-    })
-    .const()
+  const callMedia = await readCallMedia(effects).const()
+  // Calls supports one external IPv4 per container IPv4.
   const callMediaAddress = callMedia?.addresses[0]
 
-  const uiClearnetExposure = sdk.host.getOwn(effects, uiHostId, (host) => {
-    const iface =
-      host &&
-      Object.values(host.bindings)
-        .flatMap((b) => Object.values(b.interfaces))
-        .find((i) => i.id === uiInterfaceId)
-    return !!iface?.addressInfo
-      .filter({ visibility: 'public' })
-      .filter({ exclude: { kind: 'plugin' } })
-      .format('hostname-info').length
-  })
+  const uiClearnetExposure = readWebUiClearnetExposure(effects)
   let uiIsClearnetPublic = await uiClearnetExposure.once()
   uiClearnetExposure.onChange((next) => {
     uiIsClearnetPublic = !!next
     return { cancel: false }
   })
 
-  const turnEndpoint = await sdk.host
-    .getOwn(effects, turnHostId, (host) => {
-      const iface =
-        host &&
-        Object.values(host.bindings)
-          .flatMap((b) => Object.values(b.interfaces))
-          .find((i) => i.id === turnInterfaceId)
-      const domains =
-        iface?.addressInfo
-          .filter({ visibility: 'public', kind: 'domain' })
-          .hostnames.filter((h) => h.port != null) ?? []
-      const domain = domains[0]?.hostname
-      if (!domain) return null
-      const forDomain = domains.filter((h) => h.hostname === domain)
-      return {
-        domain,
-        turnPort: forDomain.find((h) => !h.ssl)?.port ?? null,
-        turnsPort: forDomain.find((h) => h.ssl)?.port ?? null,
-      }
-    })
-    .const()
-  const turn = turnEndpoint && turnSecret ? turnEndpoint : null
+  const turnEndpoint = await readTurnEndpoint(effects).const()
+  const turn =
+    turnEndpoint && turnSecret ? { ...turnEndpoint, secret: turnSecret } : null
 
   if (turn) {
     await turnserverConf.write(
@@ -119,39 +67,39 @@ export const main = sdk.setupMain(async ({ effects }) => {
         realm: turn.domain,
         externalIp: callMediaAddress,
         containerIp: await sdk.getContainerIp(effects).const(),
-        secret: turnSecret,
+        secret: turn.secret,
       }),
     )
   }
 
-  // Calls takes these over config.json; TURN entries alone, since it rejects
-  // an entry mixing STUN and TURN and mints credentials only for TURN ones.
+  // Calls mints credentials only for ICE entries containing TURN URLs alone.
+  const turnUrls: string[] = []
+  if (turn?.turnPort != null) {
+    turnUrls.push(
+      `turn:${turn.domain}:${turn.turnPort}?transport=udp`,
+      `turn:${turn.domain}:${turn.turnPort}?transport=tcp`,
+    )
+  }
+  if (turn?.turnsPort != null) {
+    turnUrls.push(`turns:${turn.domain}:${turn.turnsPort}?transport=tcp`)
+  }
   const callsEnv: Record<string, string> = {
+    MM_CALLS_UDP_SERVER_ADDRESS: '',
+    MM_CALLS_TCP_SERVER_ADDRESS: '',
+    // Calls splits EnableIPv6 into ENABLE_I_PV6.
+    MM_CALLS_ENABLE_I_PV6: 'false',
     MM_CALLS_ICE_HOST_OVERRIDE: callMediaAddress ?? '',
     MM_CALLS_ICE_SERVERS_CONFIGS: JSON.stringify(
-      turn
-        ? [
-            {
-              urls: [
-                ...(turn.turnPort
-                  ? [
-                      `turn:${turn.domain}:${turn.turnPort}?transport=udp`,
-                      `turn:${turn.domain}:${turn.turnPort}?transport=tcp`,
-                    ]
-                  : []),
-                ...(turn.turnsPort
-                  ? [`turns:${turn.domain}:${turn.turnsPort}?transport=tcp`]
-                  : []),
-              ],
-            },
-          ]
-        : [],
+      turnUrls.length ? [{ urls: turnUrls }] : [],
     ),
-    MM_CALLS_TURN_STATIC_AUTH_SECRET: turn ? turnSecret : '',
+    MM_CALLS_TURN_STATIC_AUTH_SECRET: turn?.secret ?? '',
   }
   if (callMedia) {
-    callsEnv.MM_CALLS_UDP_SERVER_PORT = String(callMedia.port)
-    callsEnv.MM_CALLS_TCP_SERVER_PORT = String(callMedia.port)
+    const port = String(callMedia.port)
+    callsEnv.MM_CALLS_UDP_SERVER_PORT = port
+    callsEnv.MM_CALLS_TCP_SERVER_PORT = port
+    // Coturn forwards to the peer IP without translating the ICE port.
+    callsEnv.MM_CALLS_ICE_HOST_PORT_OVERRIDE = port
   }
 
   let smtpCredentials: T.SmtpValue | null = null
@@ -377,7 +325,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           failure: 5_000,
         }),
         fn: () =>
-          turn?.turnPort && turn.turnsPort
+          hasBothTurnPorts(turn)
             ? {
                 result: 'success' as const,
                 message: i18n(

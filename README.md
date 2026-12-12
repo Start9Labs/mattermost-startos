@@ -113,7 +113,10 @@ Three models: this package's own state, the relay's configuration, and a narrow 
 | `MM_FILESETTINGS_{DRIVERNAME,DIRECTORY}`, `MM_PLUGINSETTINGS_{,CLIENT}DIRECTORY` | upstream defaults while `pluginUploads` is off | Pinned so files and plugins stay on the `mattermost` volume; unset while uploads are on, so the System Console can choose external storage            |
 | `MM_SQLSETTINGS_*`, `MM_SERVICESETTINGS_LISTENADDRESS`                           | derived                                        | Wiring to the bundled database and the published port                                                                                                 |
 | `MM_EMAILSETTINGS_*`                                                             | derived                                        | Absent unless SMTP is configured                                                                                                                      |
-| `MM_CALLS_UDP_SERVER_PORT`, `MM_CALLS_TCP_SERVER_PORT`                           | the Call Media port                            | Calls listens on the port the Call Media interface publishes                                                                                          |
+| `MM_CALLS_UDP_SERVER_ADDRESS`, `MM_CALLS_TCP_SERVER_ADDRESS`                     | empty                                          | Calls uses the container's interfaces, not a saved listen address                                                                                     |
+| `MM_CALLS_ENABLE_I_PV6`                                                         | `false`                                        | Calls uses IPv4 only                                                                                                                                   |
+| `MM_CALLS_UDP_SERVER_PORT`, `MM_CALLS_TCP_SERVER_PORT`                           | the Call Media port, when reserved             | Calls listens on the port Call Media publishes                                                                                                         |
+| `MM_CALLS_ICE_HOST_PORT_OVERRIDE`                                                | the Call Media port, when reserved             | Calls advertises the same port that StartOS publishes and Coturn reaches                                                                               |
 | `MM_CALLS_ICE_HOST_OVERRIDE`                                                     | one Call Media IPv4, or empty                  | Calls advertises the published address instead of one it learns from Mattermost's STUN server                                                         |
 | `MM_CALLS_ICE_SERVERS_CONFIGS`                                                   | the TURN Relay's URLs, or `[]`                 | Points clients at the bundled relay; `[]` also stops Calls contacting Mattermost's STUN server                                                        |
 | `MM_CALLS_TURN_STATIC_AUTH_SECRET`                                               | `turnSecret` while TURN Relay has a domain     | Calls mints short-lived TURN credentials from it                                                                                                      |
@@ -132,7 +135,7 @@ Three interfaces, each on its own host.
 | ---------- | ------------ | ---- | --------------------------------------- | ------------------------------------------------------------- |
 | Web UI     | `ui`         | ui   | 8065                                    | The web client and API, which the apps also use               |
 | Call Media | `call-media` | api  | 18443, UDP and TCP; external = internal | Calls' audio and video                                        |
-| TURN Relay | `turn`       | api  | 3481; TLS on 443 at a domain            | Relays call media for participants who can't reach Call Media |
+| TURN Relay | `turn`       | api  | UDP and TCP, prefers 3481; TLS on 443   | Relays call media for participants who can't reach Call Media |
 
 StartOS's **Open UI** opens the address chosen in Set Primary URL, when it is one of the Web UI's addresses.
 
@@ -140,9 +143,9 @@ StartOS's **Open UI** opens the address chosen in Set Primary URL, when it is on
 
 **Calls advertises exactly one IPv4: a public one enabled on Call Media if there is one, else a private one.** It maps a single external address onto the container's, so it cannot offer a LAN and a public address at once; with a public address, LAN participants reach it at that public address too. Calls is IPv4-only (`EnableIPv6` stays off). It never discovers its address through STUN.
 
-**The TURN relay can relay only to Calls.** Coturn rewrites a relay peer equal to its `external-ip` — the advertised Call Media address — to its `relay-ip`, the container address Calls shares, and every other peer is denied (`allowed-peer-ip` is that address alone). Only UDP peer allocations are enabled (`no-tcp-relay`); clients still reach TURN over UDP, TCP, or TLS. Calls is handed only `turn:` and `turns:` URLs, since it rejects an ICE server entry that mixes STUN and TURN, and mints credentials only for TURN entries.
+**The TURN relay limits UDP peers to the Mattermost container address.** Coturn rewrites the advertised Call Media IP (`external-ip`) to that address (`relay-ip`). The peer allowlist matches the IP, not the port. Only UDP peer allocations are enabled (`no-tcp-relay`); clients still reach TURN over UDP, TCP, or TLS. Calls is handed only `turn:` and `turns:` URLs, since it rejects an ICE server entry that mixes STUN and TURN, and mints credentials only for TURN entries.
 
-The TURN Relay interface needs its **own public domain**, since StartOS will not serve one domain on two hosts. It serves plain TURN on UDP and TCP at 3481 and TURN over TLS that StartOS terminates at the domain on 443. Until it has one, `coturn` does not run and Calls is given no ICE servers.
+The TURN Relay interface needs its **own public domain**, since StartOS will not serve one domain on two hosts. StartOS terminates TURN over TLS at that domain. Calls prefers a domain with both plain TURN and TURN over TLS enabled; it advertises only the enabled addresses of the selected domain. Without one, `coturn` does not run and Calls is given no ICE servers.
 
 ## Installation and First-Run Flow
 
@@ -251,7 +254,7 @@ The two halves are not independent: the dump is taken with a credential that liv
 6. **Local mode is enabled**, which is what makes the recovery actions work without a login. It is reachable only through a socket inside the service.
 7. **Changing the site URL restarts the service**, and does not retroactively fix links already sent.
 8. **Calls comes prepackaged and enabled.**
-9. **Calls' network settings are StartOS's.** ICE Host Override, the RTC server ports, ICE Servers Configurations and TURN Static Auth Secret are set from the environment, so the System Console shows them locked; there is no way to use another TURN server.
+9. **StartOS manages Calls' RTC and ICE settings.** The managed settings above are locked in the System Console; there is no way to use another TURN server.
 10. **Calls is IPv4-only and advertises one address**; see [Network Access and Interfaces](#network-access-and-interfaces).
 
 ---
@@ -301,8 +304,12 @@ startos_managed_env_vars:
   - MM_EMAILSETTINGS_FEEDBACKEMAIL # when SMTP is configured
   - MM_EMAILSETTINGS_FEEDBACKNAME # when SMTP is configured
   - MM_EMAILSETTINGS_CONNECTIONSECURITY # when SMTP is configured
+  - MM_CALLS_UDP_SERVER_ADDRESS
+  - MM_CALLS_TCP_SERVER_ADDRESS
+  - MM_CALLS_ENABLE_I_PV6 # false
   - MM_CALLS_UDP_SERVER_PORT # the Call Media port
   - MM_CALLS_TCP_SERVER_PORT # the Call Media port
+  - MM_CALLS_ICE_HOST_PORT_OVERRIDE # the Call Media port
   - MM_CALLS_ICE_HOST_OVERRIDE # one Call Media IPv4, or empty
   - MM_CALLS_ICE_SERVERS_CONFIGS # TURN Relay URLs, or []
   - MM_CALLS_TURN_STATIC_AUTH_SECRET # while TURN Relay has a domain

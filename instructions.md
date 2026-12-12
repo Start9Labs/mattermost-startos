@@ -73,9 +73,11 @@ Mattermost Calls comes installed and enabled (check under **System Console → P
 - **Over the internet**, enable a public IPv4 address on Call Media. StartOS states the port-forwarding rule it needs; the rule must cover UDP and TCP. Participants on your local network then use that public address too.
 - **For participants on restrictive networks**, add a public domain to the **TURN Relay** interface, different from the Web UI's, and make sure both of its addresses are enabled. Their calls are then relayed through this server: over UDP and TCP on the relay's port, or TLS on port 443 for networks that allow nothing else. The relay serves only these calls.
 
-The **Call Media Address** health check says which state you're in: green once Call Media has a public IPv4, red when the Web UI is on clearnet but Call Media isn't, or when more than one address is enabled at once, and grey when calls reach only your local network. **TURN Relay Address** works the same way for the relay's domain.
+If you use a tunnel to hide your home IP, send Mattermost's outbound traffic through the tunnel too. Otherwise people on a call can see your home IP even when Call Media uses the tunnel.
 
-StartOS sets Calls' network settings — **ICE Host Override**, the RTC server ports, **ICE Servers Configurations** and **TURN Static Auth Secret** — so the System Console shows them locked.
+**Call Media Address** is green with one enabled public IPv4. It flags multiple public IPv4s, multiple private IPv4s when no public one is enabled, or a public Web UI without public Call Media. It is grey when a single private IPv4 serves a local-only setup. **TURN Relay Address** checks for a public domain with plain TURN and TURN over TLS enabled.
+
+StartOS locks the RTC listen addresses and ports, IPv6 support, ICE host address and port overrides, **ICE Servers Configurations**, and **TURN Static Auth Secret** in the System Console.
 
 ### Editing config.json directly
 
