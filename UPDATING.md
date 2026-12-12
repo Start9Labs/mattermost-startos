@@ -1,6 +1,6 @@
 # Updating the upstream version
 
-Mattermost ships with two upstream sources: Mattermost itself (the Team Edition image) and PostgreSQL (the official image used as its database). Both are pulled from Docker Hub and pinned by tag in the same manifest.
+Mattermost ships with three upstream sources: Mattermost itself (the Team Edition image), PostgreSQL (the official image used as its database), and Coturn (the Calls relay). All are pulled from Docker Hub and pinned by tag in the same manifest. The Coturn image moves independently of Mattermost's; keep it on the tag [`coturn-startos`](https://github.com/Start9Labs/coturn-startos) pins.
 
 ## Determining the upstream version
 
@@ -33,5 +33,8 @@ In `startos/manifest/index.ts`, update the relevant `dockerTag`:
 
 - Mattermost: `mattermost/mattermost-team-edition:<new version>`
 - PostgreSQL: `postgres:<new major>-alpine`
+- Coturn: `coturn/coturn:<version>`
 
 Then check the target version's config schema (`server/public/model/config.go` at the tag) for new settings that contact Mattermost's or third parties' servers by default, and update `privacyDefaults` in `startos/utils.ts` and README § Limitations and Differences to match. A new default reaches existing installs only through a migration.
+
+A Mattermost bump can bring a new Calls plugin (`mattermost-plugin-calls-v<version>` in the server's `Makefile` at the tag). `main.ts` configures it through `MM_CALLS_*` variables, so check its `server/configuration.go` and `server/environment.go` for renamed fields, and run a call that relays through TURN Relay before shipping. A Coturn bump needs its own check: `renderTurnserverConf` in `startos/utils.ts` depends on how Coturn maps `external-ip` to `relay-ip` and orders `allowed-peer-ip` before `denied-peer-ip`.

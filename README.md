@@ -9,7 +9,7 @@
 > upstream documentation is accurate and fully applicable — see the
 > Documentation section of `instructions.md` for links.
 
-[Mattermost](https://github.com/mattermost/mattermost) is a team messaging platform. This package bundles the PostgreSQL it needs as a private sidecar, closes public sign-ups by default, and exposes admin recovery through actions rather than a shell.
+[Mattermost](https://github.com/mattermost/mattermost) is a team messaging platform. This package bundles the PostgreSQL it needs as a private sidecar and a TURN relay for Calls, closes public sign-ups by default, and exposes admin recovery through actions rather than a shell.
 
 - **Upstream repo:** <https://github.com/mattermost/mattermost>
 - **Wrapper repo:** <https://github.com/Start9Labs/mattermost-startos>
@@ -35,32 +35,33 @@
 
 ## Image and Container Runtime
 
-Two unmodified upstream images: Mattermost Team Edition and PostgreSQL.
+Three unmodified upstream images: Mattermost Team Edition, PostgreSQL, and Coturn.
 
-| Property      | Value                                            |
-| ------------- | ------------------------------------------------ |
-| Images        | `mattermost/mattermost-team-edition`, `postgres` |
-| Architectures | **x86_64 only**                                  |
-| Entrypoint    | Each image's own                                 |
+| Property      | Value                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------------- |
+| Images        | `mattermost/mattermost-team-edition`, `postgres`, `coturn/coturn`                                    |
+| Architectures | **x86_64 only**                                                                                      |
+| Entrypoint    | Mattermost and PostgreSQL: each image's own. Coturn: `turnserver -c /var/lib/coturn/turnserver.conf` |
 
 | Subcontainer       | Purpose                                                          |
 | ------------------ | ---------------------------------------------------------------- |
 | `mattermost-sub`   | The `mattermost` daemon — the one to `attach` to                 |
 | `postgres-sub`     | The private database                                             |
 | `mattermost-chown` | A oneshot that prepares directory ownership before either starts |
+| `coturn-sub`       | The TURN relay for Calls, while TURN Relay has a public domain   |
 | `mmctl-*`          | Temporary; one per recovery action, running Mattermost's own CLI |
 
 Postgres listens on loopback only, inside the service's own network namespace.
 
 ## Volume and Data Layout
 
-Three volumes, and one of them never enters a container.
+Three volumes.
 
-| Volume       | Mount Point                             | Purpose                                                                            |
-| ------------ | --------------------------------------- | ---------------------------------------------------------------------------------- |
-| `mattermost` | six subpaths under `/mattermost`        | Uploads, configuration, logs, server and client plugins, and the local-mode socket |
-| `db`         | `/var/lib/postgresql` in `postgres-sub` | The PostgreSQL data directory                                                      |
-| `main`       | — (host side)                           | `store.json`; never mounted into a container                                       |
+| Volume       | Mount Point                                   | Purpose                                                                            |
+| ------------ | --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `mattermost` | six subpaths under `/mattermost`              | Uploads, configuration, logs, server and client plugins, and the local-mode socket |
+| `db`         | `/var/lib/postgresql` in `postgres-sub`       | The PostgreSQL data directory                                                      |
+| `main`       | `coturn/` → `/var/lib/coturn` in `coturn-sub` | `store.json` at the root, which no container mounts; `coturn/turnserver.conf`      |
 
 The `mattermost` volume is mounted **as six separate subpaths** rather than at its root, so each of Mattermost's directories lands where the image expects it. The `run` subpath is the important one: it holds the local-mode socket, and it is mounted into the recovery actions' subcontainers too — that shared socket is how they reach the running server.
 
@@ -68,25 +69,26 @@ The `chown` oneshot creates all six and hands them to the image's user before an
 
 ## File Models
 
-Two models: this package's own state, and a narrow window onto Mattermost's config file.
+Three models: this package's own state, the relay's configuration, and a narrow window onto Mattermost's config file.
 
-| File                 | Format | Modelled                | Written by                                                        |
-| -------------------- | ------ | ----------------------- | ----------------------------------------------------------------- |
-| `store.json`         | JSON   | Yes — `FileHelper.json` | Install, every init, and the actions                              |
-| `config/config.json` | JSON   | Two keys only           | Install, one update, and every start while relaying is configured |
+| File                     | Format | Modelled                  | Written by                                 |
+| ------------------------ | ------ | ------------------------- | ------------------------------------------ |
+| `store.json`             | JSON   | Yes — `FileHelper.json`   | Install, every init, and the actions       |
+| `coturn/turnserver.conf` | text   | Yes — `FileHelper.string` | Every start, while TURN Relay has a domain |
+| `config/config.json`     | JSON   | Two Calls keys only       | Install and two updates                    |
 
-| Key                | Set by                                | Notes                                                      |
-| ------------------ | ------------------------------------- | ---------------------------------------------------------- |
-| `postgresPassword` | Install                               | The bundled database's password; also used to take backups |
-| `siteUrl`          | Init, then the Set Primary URL action | The address Mattermost builds links from                   |
-| `smtp`             | The Configure SMTP action             | StartOS's system SMTP, your own server, or disabled        |
-| `signup`           | The Configure Signups action          | Two toggles, both defaulted below                          |
-| `callsTurn`        | The Configure Call Relay action       | Whether the Calls plugin relays through Coturn             |
-| `pluginUploads`    | The Configure Plugin Uploads action   | Whether System Admins can upload plugins; off by default   |
+| Key                | Set by                                | Notes                                                           |
+| ------------------ | ------------------------------------- | --------------------------------------------------------------- |
+| `postgresPassword` | Install                               | The bundled database's password; also used to take backups      |
+| `siteUrl`          | Init, then the Set Primary URL action | The address Mattermost builds links from                        |
+| `smtp`             | The Configure SMTP action             | StartOS's system SMTP, your own server, or disabled             |
+| `signup`           | The Configure Signups action          | Two toggles, both defaulted below                               |
+| `turnSecret`       | First init                            | The relay's shared secret; Calls mints TURN credentials from it |
+| `pluginUploads`    | The Configure Plugin Uploads action   | Whether System Admins can upload plugins; off by default        |
 
 `siteUrl` is handled by init in two ways. With nothing stored, it stores a public-domain address (preferring HTTPS), then a `.local` address, then the first address, according to availability. With something stored whose hostname is **no longer** one of the interface's addresses, it leaves the stored value alone and raises a `critical` task, because that address is embedded in links Mattermost has already sent. A stored hostname that is still published at a different port or scheme is followed to it.
 
-**`config.json` is Mattermost's own file, and the model is a two-key window onto it.** The only keys modelled are `ICEServersConfigs` and `TURNStaticAuthSecret` under the Calls plugin's `com.mattermost.calls` entry; everything else in the file — the whole of Mattermost's configuration and every other plugin's settings — passes through untouched, because every level of the model is a `z.looseObject`, which preserves unknown keys, and `merge` writes only the keys it is handed. It is written on start **only** when there is something to write or something of ours to clear, so a server that never turned relaying on never gets an entry for a plugin it may not have installed. Turning relaying off removes both keys but leaves the now-empty `com.mattermost.calls` object behind — `merge` created the path and only the keys it was given are removed. Harmless, and Mattermost reads it as no settings at all.
+**`config.json` is Mattermost's own file, and the model is a narrow window onto it.** The only keys modelled are `ICEServersConfigs` and `TURNStaticAuthSecret` under the Calls plugin's `com.mattermost.calls` entry; everything else in the file passes through untouched, because every level of the model is a `z.looseObject` and `merge` writes only the keys it is handed. The update to `12.1.1:3` clears both where Configure Call Relay had set them; Calls' network settings come from the environment (below).
 
 **A handful of privacy defaults are written into `config.json` once, and never again.** Install writes them into a fresh, partial `config.json`, which Mattermost completes with its own defaults on first start; the update to `12.1.0:1` writes them into an existing one. After that they are ordinary Mattermost settings, changed in the System Console:
 
@@ -111,30 +113,39 @@ Two models: this package's own state, and a narrow window onto Mattermost's conf
 | `MM_FILESETTINGS_{DRIVERNAME,DIRECTORY}`, `MM_PLUGINSETTINGS_{,CLIENT}DIRECTORY` | upstream defaults while `pluginUploads` is off | Pinned so files and plugins stay on the `mattermost` volume; unset while uploads are on, so the System Console can choose external storage            |
 | `MM_SQLSETTINGS_*`, `MM_SERVICESETTINGS_LISTENADDRESS`                           | derived                                        | Wiring to the bundled database and the published port                                                                                                 |
 | `MM_EMAILSETTINGS_*`                                                             | derived                                        | Absent unless SMTP is configured                                                                                                                      |
+| `MM_CALLS_UDP_SERVER_ADDRESS`, `MM_CALLS_TCP_SERVER_ADDRESS`                     | empty                                          | Calls uses the container's interfaces, not a saved listen address                                                                                     |
+| `MM_CALLS_ENABLE_I_PV6`                                                          | `false`                                        | Calls uses IPv4 only                                                                                                                                  |
+| `MM_CALLS_UDP_SERVER_PORT`, `MM_CALLS_TCP_SERVER_PORT`                           | the Call Media port, when reserved             | Calls listens on the port Call Media publishes                                                                                                        |
+| `MM_CALLS_ICE_HOST_PORT_OVERRIDE`                                                | the Call Media port, when reserved             | Calls advertises the same port that StartOS publishes and Coturn reaches                                                                              |
+| `MM_CALLS_ICE_HOST_OVERRIDE`                                                     | one Call Media IPv4, or empty                  | Calls advertises the published address instead of one it learns from Mattermost's STUN server                                                         |
+| `MM_CALLS_ICE_SERVERS_CONFIGS`                                                   | the TURN Relay's URLs, or `[]`                 | Points clients at the bundled relay; `[]` also stops Calls contacting Mattermost's STUN server                                                        |
+| `MM_CALLS_TURN_STATIC_AUTH_SECRET`                                               | `turnSecret` while TURN Relay has a domain     | Calls mints short-lived TURN credentials from it                                                                                                      |
 
 `MM_TEAMSETTINGS_ENABLEUSERCREATION` is a second, broader switch, left on by default: turning it off freezes the member list entirely, blocking even invitations.
 
 ## Dependencies
 
-One, optional, and only while it is selected. PostgreSQL is bundled as a private sidecar rather than declared as a dependency, so it is not shared with any other service.
-
-| Dependency | Kind      | Health checks | Required                                               |
-| ---------- | --------- | ------------- | ------------------------------------------------------ |
-| `coturn`   | `running` | **none**      | Only while call relaying is on in Configure Call Relay |
-
-**No health check is declared, deliberately.** Coturn's own `TURN Server` check fails until you attach a public domain to it, and naming it here would leave Mattermost showing a permanently unmet dependency even though Calls works fine without a relay. Coturn's own check already says what is missing.
-
-The shared secret is read through a throwaway `coturn-secret-read` container that mounts only Coturn's `public` volume read-only — so a missing or broken Coturn can never take Mattermost's own daemons down, and Coturn's private data stays out of view.
+None. PostgreSQL and the TURN relay are bundled, so neither is shared with any other service.
 
 ## Network Access and Interfaces
 
-One interface, serving the web client and Mattermost's API — which is also what the mobile and desktop apps use.
+Three interfaces, each on its own host.
 
-| Interface | Id   | Type | Port | Description                  |
-| --------- | ---- | ---- | ---- | ---------------------------- |
-| Web UI    | `ui` | ui   | 8065 | The Mattermost web interface |
+| Interface  | Id           | Type | Port                                    | Description                                                   |
+| ---------- | ------------ | ---- | --------------------------------------- | ------------------------------------------------------------- |
+| Web UI     | `ui`         | ui   | 8065                                    | The web client and API, which the apps also use               |
+| Call Media | `call-media` | api  | 18443, UDP and TCP; external = internal | Calls' audio and video                                        |
+| TURN Relay | `turn`       | api  | UDP and TCP, prefers 3481; TLS on 443   | Relays call media for participants who can't reach Call Media |
 
-The port is bound on the `ui-multi` MultiHost and is not masked. StartOS's **Open UI** opens the address chosen in Set Primary URL, when it is one of this interface's addresses.
+StartOS's **Open UI** opens the address chosen in Set Primary URL, when it is one of the Web UI's addresses.
+
+**Call Media's external port must equal its internal one**, because the relay rewrites a peer's address but not its port. Init binds 18443, and if StartOS assigns that binding a different external port, retires it and tries 28443, then 38443. 8443, Calls' own default, is left out: StartTunnel's admin UI holds TCP 8443 on its public IPv4 and refuses a TCP forward there. With no matching port, Call Media is not exported and the `call-media-address` check fails.
+
+**Calls advertises exactly one IPv4: a public one enabled on Call Media if there is one, else a private one.** It maps a single external address onto the container's, so it cannot offer a LAN and a public address at once; with a public address, LAN participants reach it at that public address too. Calls is IPv4-only (`EnableIPv6` stays off). It never discovers its address through STUN.
+
+**The TURN relay limits UDP peers to the Mattermost container address.** Coturn rewrites the advertised Call Media IP (`external-ip`) to that address (`relay-ip`). The peer allowlist matches the IP, not the port. Only UDP peer allocations are enabled (`no-tcp-relay`); clients still reach TURN over UDP, TCP, or TLS. Calls is handed only `turn:` and `turns:` URLs, since it rejects an ICE server entry that mixes STUN and TURN, and mints credentials only for TURN entries.
+
+The TURN Relay interface needs its **own public domain**, since StartOS will not serve one domain on two hosts. StartOS terminates TURN over TLS at that domain. Calls prefers a domain with both plain TURN and TURN over TLS enabled; it advertises only the enabled addresses of the selected domain. Without one, `coturn` does not run and Calls is given no ICE servers.
 
 ## Installation and First-Run Flow
 
@@ -147,7 +158,7 @@ Two things are worth doing before inviting anyone:
 
 ## Actions
 
-Eight actions, in two groups.
+Seven actions, in two groups.
 
 ### Set Primary URL
 
@@ -174,20 +185,6 @@ Two switches: whether accounts can be created at all, and whether sign-up is pub
 - **Cost:** seconds, then a restart.
 - **Repeat safety:** idempotent, and existing accounts are unaffected.
 - **The distinction matters.** Public sign-ups off means invite-only — people still join by invitation. Account creation off means nobody new can join at all, including by invitation.
-
-### Configure Call Relay
-
-One toggle: whether Mattermost Calls relays through the Coturn service.
-
-- **What it changes:** `callsTurn` in `store.json`; through it the package's Coturn dependency, and the Calls plugin's `ICEServersConfigs` and `TURNStaticAuthSecret` in `config.json`, which every start reconciles.
-- **Cost:** seconds, then a restart.
-- **Repeat safety:** idempotent — the settings are derived from Coturn's published addresses and rewritten from scratch each start.
-
-**Coturn authenticates with the TURN REST API shared-secret scheme, which is what makes this work.** It runs `use-auth-secret` with no long-term accounts, so no username or password can be written into the ICE server list; the plugin is handed the shared secret in `TURNStaticAuthSecret` and mints a short-lived credential pair per `turn:` URL itself. The ICE server entry therefore carries only `urls` — the `stun:` and `turn:` addresses on Coturn's plain port, plus `turns:` on the edge-terminated TLS port.
-
-**Relaying is configured only once Coturn has a public domain.** With the toggle on but Coturn lacking one — or with its secret unreadable — the settings are _cleared_ rather than left behind, since an ICE server list pointing at an unreachable relay is worse than none. Nothing reports that as an error; Calls falls back to direct connections.
-
-**While the toggle is on, this package owns Calls' ICE Servers Configurations field** and rewrites it on every start, so a value typed into the System Console will not survive. To point Calls at a different TURN server, leave the toggle off and configure it there instead.
 
 ### Configure Plugin Uploads
 
@@ -220,23 +217,28 @@ Init seeds an address when none is stored and one is available. If no address is
 
 ## Health Checks
 
-Two checks, one per daemon.
+One per daemon, plus two that report Calls' addresses.
 
-| Check        | Displayed       | Method                 | Grace |
-| ------------ | --------------- | ---------------------- | ----- |
-| `postgres`   | "Database"      | `pg_isready`           | —     |
-| `mattermost` | "Web Interface" | Port 8065 is listening | 2 min |
+| Check                | Displayed            | Method                                | Grace |
+| -------------------- | -------------------- | ------------------------------------- | ----- |
+| `postgres`           | "Database"           | `pg_isready`                          | —     |
+| `mattermost`         | "Web Interface"      | Port 8065 is listening                | 2 min |
+| `call-media-address` | "Call Media Address" | Which address Calls advertises        | —     |
+| `coturn`             | "TURN Relay"         | Port 3481 is listening                | —     |
+| `turn-address`       | "TURN Relay Address" | Whether the relay has a public domain | —     |
 
 **The two-minute grace covers a first start**, where the database is initialised and Mattermost runs its schema migrations before binding. `postgres` reports `starting` until `pg_isready` succeeds, keeping readiness probes on the SDK's one-second startup interval.
 
 A `mattermost` failure after that points at the application — most often a configuration value it rejects, which it names in the service logs.
+
+**`call-media-address`** succeeds once Call Media has one public IPv4 enabled. It fails when there is no matching port, no IPv4 enabled, only private ones while the Web UI is on clearnet, or more than one at the preferred visibility; otherwise it is disabled, meaning calls reach only the private network. **`turn-address`** succeeds once TURN Relay has a public domain serving both plain TURN and TURN over TLS, fails when the Web UI is on clearnet and the relay is not, and is disabled otherwise. `coturn` exists only while the relay has a domain.
 
 ## Backups and Restore
 
 Mixed, and the distinction decides what a restore gives you.
 
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump of the Mattermost database, authenticating with the password from `store.json`. The volume's files are never captured; a restore replays the dump into a fresh database.
-- **`mattermost` and `main` are copied wholesale** — uploads, configuration, plugins, and `store.json` with the database password, site URL, and SMTP settings.
+- **`mattermost` and `main` are copied wholesale** — uploads, configuration, plugins, and `store.json` with the database password, site URL, SMTP settings, and the relay's secret.
 
 The two halves are not independent: the dump is taken with a credential that lives in `store.json`, so a backup missing that file could not be restored.
 
@@ -247,12 +249,13 @@ The two halves are not independent: the dump is taken with a credential that liv
 1. **x86_64 only**, because upstream publishes its image for x86_64 alone. There is no aarch64 or riscv64 build of this package.
 2. **PostgreSQL is a private sidecar.** It cannot be shared with another service or replaced with an external database.
 3. **Public sign-ups are off at install.** The server is invite-only until you change it; the first account is System Admin regardless.
-4. **Usage telemetry and crash reporting stay off.** Security-alert reports, in-product notices and the online Marketplace start off and can be turned back on in the System Console. Push notification text starts with the sender's name, without channel names or message text; routing metadata still reaches the push relay. What can still leave the server: admin-requested latest-version lookups against GitHub's API (successful results cached for 24 hours); the Calls plugin's default STUN server, `stun.global.calls.mattermost.com`, unless Configure Call Relay replaces it with Coturn; push notifications through whichever push server the owner enables; and link previews, which fetch the pages people link to. The scheduled health-dashboard check requires an Enterprise license and does not run in this Team Edition package.
+4. **Usage telemetry and crash reporting stay off.** Security-alert reports, in-product notices and the online Marketplace start off and can be turned back on in the System Console. Push notification text starts with the sender's name, without channel names or message text; routing metadata still reaches the push relay. What can still leave the server: admin-requested latest-version lookups against GitHub's API (successful results cached for 24 hours); push notifications through whichever push server the owner enables; and link previews, which fetch the pages people link to. The scheduled health-dashboard check requires an Enterprise license and does not run in this Team Edition package.
 5. **Plugin uploads are off** until turned on in Configure Plugin Uploads, and while they are off, file storage is fixed to the local volume — external storage such as Amazon S3 needs them on.
 6. **Local mode is enabled**, which is what makes the recovery actions work without a login. It is reachable only through a socket inside the service.
 7. **Changing the site URL restarts the service**, and does not retroactively fix links already sent.
-8. **Calls comes prepackaged and enabled.** Call relaying's settings are written whether or not the plugin is enabled, and take effect once it is.
-9. **Call relaying is Coturn or nothing.** There is no field for an external TURN server — configure one in the System Console instead, and leave the toggle off.
+8. **Calls comes prepackaged and enabled.**
+9. **StartOS manages Calls' RTC and ICE settings.** The managed settings above are locked in the System Console; there is no way to use another TURN server.
+10. **Calls is IPv4-only and advertises one address**; see [Network Access and Interfaces](#network-access-and-interfaces).
 
 ---
 
@@ -268,14 +271,15 @@ subcontainers:
   - postgres-sub # private database
   - mattermost-chown # oneshot; directory ownership
   - mmctl-reset-password # temporary; recovery actions (also -promote, -demote)
-  - coturn-secret-read # temporary; reads Coturn's shared secret
+  - coturn-sub # TURN relay; only while TURN Relay has a domain
 volumes:
   mattermost: six subpaths under /mattermost (data, config, logs, plugins, client-plugins, run)
   db: /var/lib/postgresql (in postgres-sub)
-  main: host side (store.json)
+  main: store.json at the root (host side); coturn/ → /var/lib/coturn (in coturn-sub)
 file_models:
   - store.json
-  - /mattermost/config/config.json # two Calls plugin keys each start; privacy defaults once; the rest passes through
+  - coturn/turnserver.conf # every start while TURN Relay has a domain
+  - /mattermost/config/config.json # privacy defaults once; two Calls keys cleared once; the rest passes through
 startos_managed_env_vars:
   - MM_SQLSETTINGS_DRIVERNAME
   - MM_SQLSETTINGS_DATASOURCE
@@ -300,18 +304,33 @@ startos_managed_env_vars:
   - MM_EMAILSETTINGS_FEEDBACKEMAIL # when SMTP is configured
   - MM_EMAILSETTINGS_FEEDBACKNAME # when SMTP is configured
   - MM_EMAILSETTINGS_CONNECTIONSECURITY # when SMTP is configured
+  - MM_CALLS_UDP_SERVER_ADDRESS
+  - MM_CALLS_TCP_SERVER_ADDRESS
+  - MM_CALLS_ENABLE_I_PV6 # false
+  - MM_CALLS_UDP_SERVER_PORT # the Call Media port
+  - MM_CALLS_TCP_SERVER_PORT # the Call Media port
+  - MM_CALLS_ICE_HOST_PORT_OVERRIDE # the Call Media port
+  - MM_CALLS_ICE_HOST_OVERRIDE # one Call Media IPv4, or empty
+  - MM_CALLS_ICE_SERVERS_CONFIGS # TURN Relay URLs, or []
+  - MM_CALLS_TURN_STATIC_AUTH_SECRET # while TURN Relay has a domain
   - POSTGRES_USER # postgres-sub
   - POSTGRES_PASSWORD # postgres-sub
   - POSTGRES_DB # postgres-sub
-dependencies:
-  - coturn # optional, running, no health checks; only while call relaying is on
+dependencies: []
 interfaces:
   ui: { type: ui, port: 8065 }
+  call-media:
+    {
+      type: api,
+      port: 18443,
+      transport: [udp, tcp],
+      fallback_ports: [28443, 38443],
+    }
+  turn: { type: api, port: 3481, tls_port: 443 }
 actions:
   - set-primary-url
   - manage-smtp
   - manage-signup
-  - manage-calls-turn
   - manage-plugin-uploads
   - reset-user-password # only-running
   - promote-to-admin # only-running
@@ -321,4 +340,7 @@ tasks:
 health_checks:
   - postgres # displayed "Database"
   - mattermost # displayed "Web Interface"
+  - call-media-address # displayed "Call Media Address"; success / failure / disabled
+  - coturn # displayed "TURN Relay"; only while the relay has a domain
+  - turn-address # displayed "TURN Relay Address"; success / failure / disabled
 ```
