@@ -8,6 +8,7 @@
 
 - A Mattermost server with its own bundled PostgreSQL database — no other StartOS service is required.
 - A **Web UI** interface served on Mattermost's default HTTP port (`8065`). It is reachable at every address StartOS gives it — LAN, `.local`, and any domains you add.
+- A **Call Media** interface that carries the audio and video of Mattermost Calls, and a **TURN Relay** interface that relays it for participants who can't reach Call Media directly.
 - All of Mattermost's data — uploads, plugins, server config, logs, and the Postgres database — included in StartOS backups and restored together.
 
 ## Getting set up
@@ -61,24 +62,21 @@ Usage telemetry and crash reporting are off. Security-alert reports to Mattermos
 A few connections remain:
 
 - An admin-requested update check can ask GitHub for Mattermost's latest release. This is separate from Mattermost's security-alert reports; Team Edition does not run the scheduled Enterprise health-dashboard check.
-- Calls looks up participants' public addresses through Mattermost's STUN server, unless **Configure Call Relay** points it at Coturn instead.
 - Push notifications, once you turn them on, go through Mattermost's push server as described above.
 - Link previews fetch the pages people link to in messages.
 
-### Calls that won't connect
+### Calls
 
-Mattermost Calls sends audio and video directly between participants, which fails when someone is behind NAT or a strict firewall — the call rings, then stays silent or drops. The **Configure Call Relay** action gives those calls a relay to fall back on.
+Mattermost Calls comes installed and enabled (check under **System Console → Plugins → Plugin Management**). Its audio and video travel over the **Call Media** interface, on its own port over UDP and TCP, IPv4 only. Calls offers participants exactly one address from that interface.
 
-Three things have to be in place:
+- **On your local network**, enable one private IPv4 address on Call Media, such as your LAN address, and leave the others off.
+- **Over the internet**, enable a public IPv4 address on Call Media. StartOS states the port-forwarding rule it needs; the rule must cover UDP and TCP. Participants on your local network then use that public address too.
+- **For participants on restrictive networks**, add a public domain to the **TURN Relay** interface, different from the Web UI's, and make sure both of its addresses are enabled. Their calls are then relayed through this server: over UDP and TCP on the relay's port, or TLS on port 443 for networks that allow nothing else. The relay serves only these calls.
 
-1. **Make sure the Calls plugin is enabled.** It comes installed and enabled; check under **System Console → Plugin Management**.
-2. **Install the separate Coturn service** from the StartOS marketplace, start it, and give it a public domain of its own, as its own instructions describe.
-3. **Run Configure Call Relay** and turn the toggle on.
+The **Call Media Address** health check says which state you're in: green once Call Media has a public IPv4, red when the Web UI is on clearnet but Call Media isn't, or when more than one address is enabled at once, and grey when calls reach only your local network. **TURN Relay Address** works the same way for the relay's domain.
 
-Until all three are done, calls still work wherever a direct connection is possible, and nothing reports the missing relay as an error.
-
-StartOS is what tells the Calls plugin where the relay is, so leave **ICE Servers Configurations** and **TURN Static Auth Secret** alone in the System Console — while the toggle is on they are rewritten on every start, and anything typed there is replaced. Turning the toggle off clears both again. If you would rather use a TURN server that isn't Coturn, leave the toggle off and fill those fields in yourself.
+StartOS sets Calls' network settings — **ICE Host Override**, the RTC server ports, **ICE Servers Configurations** and **TURN Static Auth Secret** — so the System Console shows them locked.
 
 ### Editing config.json directly
 
-Most settings are reachable through the System Console, but if you ever need to edit `config.json` by hand, it lives on the `mattermost` volume under the `config` subpath. Restart Mattermost from the StartOS Dashboard after editing. The one exception is the two Calls relay settings above: while **Configure Call Relay** is on, StartOS owns them and a hand edit will not survive a restart.
+Most settings are reachable through the System Console, but if you ever need to edit `config.json` by hand, it lives on the `mattermost` volume under the `config` subpath. Restart Mattermost from the StartOS Dashboard after editing. The Calls settings above can't be changed there either: StartOS sets them on every start.
